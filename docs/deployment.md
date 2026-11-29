@@ -64,6 +64,10 @@ package pages for available tags). `HELIXSYNC_VERSION` in `.env` (e.g.
 `1.0.0`) is required and selects the released version to run; the compose
 file refuses to start without it rather than floating on `latest`.
 
+Both images are multi-arch: they are published for `linux/amd64` and
+`linux/arm64`, and Docker pulls the one matching the host, so the same compose
+file works on x86 and ARM machines.
+
 The web image's API base URL is compiled in at build time (see
 `web/Dockerfile`), so this file can't override it via environment
 variables — the published image already defaults to same-origin relative

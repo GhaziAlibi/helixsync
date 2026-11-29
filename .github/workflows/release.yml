@@ -151,13 +151,29 @@ jobs:
         id: final
         run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
 
+  # One build per architecture, on a runner of that architecture, pushing a
+  # single-platform image addressed by digest. The `server-manifest` job below
+  # merges the two digests into the multi-arch manifest users pull. Emulating
+  # arm64 with QEMU on an amd64 runner instead would mean compiling the Rust
+  # server that way, which takes hours rather than minutes.
   server:
     needs: [ci, version]
     # Pushed images require a green `ci`; a PR build pushes nothing.
     if: ${{ !cancelled() && needs.version.result == 'success' && (needs.ci.result == 'success' || github.event_name == 'pull_request') && needs.ci.outputs.server == 'true' }}
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     concurrency:
-      group: release-server
+      group: release-server-${{ matrix.arch }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -183,23 +199,94 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: .github/scripts/set-cargo-version.sh "$VERSION"
 
-      - name: Build and push server image
+      - name: Build and push server image by digest
+        id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ./server
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/helixsync-server:latest
-            ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/helixsync-server:${{ needs.version.outputs.version }}
-          cache-from: type=gha,scope=server
-          cache-to: type=gha,mode=max,scope=server
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/helixsync-server,push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
+          cache-from: type=gha,scope=server-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=server-${{ matrix.arch }}
 
+      # The digest is how `server-manifest` finds this architecture's image.
+      - name: Export digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: digest-server-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Publishes `latest` and the release version as one multi-arch manifest built
+  # from the per-architecture digests, so the tag can never point at a release
+  # that only got one architecture out.
+  server-manifest:
+    needs: [version, server]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.server.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-server-manifest
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-server-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Publish the multi-arch manifest
+        env:
+          OWNER: ${{ needs.version.outputs.owner }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd /tmp/digests
+          docker buildx imagetools create \
+            -t "$REGISTRY/$OWNER/helixsync-server:latest" \
+            -t "$REGISTRY/$OWNER/helixsync-server:$VERSION" \
+            $(printf "$REGISTRY/$OWNER/helixsync-server@sha256:%s " *)
+
+  # One build per architecture, on a runner of that architecture, pushing a
+  # single-platform image addressed by digest. The `web-manifest` job below
+  # merges the two digests into the multi-arch manifest users pull. Emulating
+  # arm64 with QEMU on an amd64 runner instead would mean compiling the Rust
+  # server that way, which takes hours rather than minutes.
   web:
     needs: [ci, version]
+    # Pushed images require a green `ci`; a PR build pushes nothing.
     if: ${{ !cancelled() && needs.version.result == 'success' && (needs.ci.result == 'success' || github.event_name == 'pull_request') && needs.ci.outputs.web == 'true' }}
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     concurrency:
-      group: release-web
+      group: release-web-${{ matrix.arch }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -217,16 +304,70 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push web image
+      - name: Build and push web image by digest
+        id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ./web
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/helixsync-web:latest
-            ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/helixsync-web:${{ needs.version.outputs.version }}
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/helixsync-web,push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
+          cache-from: type=gha,scope=web-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=web-${{ matrix.arch }}
+
+      # The digest is how `web-manifest` finds this architecture's image.
+      - name: Export digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: digest-web-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Publishes `latest` and the release version as one multi-arch manifest built
+  # from the per-architecture digests, so the tag can never point at a release
+  # that only got one architecture out.
+  web-manifest:
+    needs: [version, web]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.web.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-web-manifest
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-web-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Publish the multi-arch manifest
+        env:
+          OWNER: ${{ needs.version.outputs.owner }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd /tmp/digests
+          docker buildx imagetools create \
+            -t "$REGISTRY/$OWNER/helixsync-web:latest" \
+            -t "$REGISTRY/$OWNER/helixsync-web:$VERSION" \
+            $(printf "$REGISTRY/$OWNER/helixsync-web@sha256:%s " *)
 
   # Builds the extension zip. Read-only and holds no secrets: it runs
   # `npm ci` (and so install scripts), which is why releasing and publishing

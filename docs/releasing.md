@@ -24,6 +24,11 @@ Nothing is tagged, pushed or published until the CI workflow
    Container Registry as `ghcr.io/<owner>/helixsync-server` and
    `ghcr.io/<owner>/helixsync-web`, tagged `latest` and with the release
    version. Deployments should pin the version rather than follow `latest`.
+   Both are multi-arch (`linux/amd64`, `linux/arm64`): each architecture
+   is built on a runner of that architecture (no QEMU, which would take hours
+   for the Rust server), and the per-architecture images are merged into one
+   manifest only once both have been pushed, so a tag never appears with half
+   of its architectures missing.
 3. **Extension.** On every run, whatever the push changed, the extension is
    built and tested, zipped as
    `helixsync-extension-<version>.zip` (Chromium) and

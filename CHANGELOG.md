@@ -8,6 +8,12 @@ All notable changes to HelixSync are documented here. The format follows
 
 ### Added
 
+- **arm64 images.** The published `server` and `web` images are now
+  multi-arch (`linux/amd64` and `linux/arm64`), so `docker-compose.prod.yml`
+  runs natively on ARM hosts such as Raspberry Pi 4/5 boards, Ampere machines
+  and ARM VMs. Each architecture is built on a runner of that architecture
+  instead of being emulated, and a release only publishes its tags once both
+  are in.
 - **Selective sync: rulesets.** In the web dashboard (new **Rulesets** page, needs
   the Vault unlocked) you create rulesets, named lists of rules, and assign devices
   to them; each device enforces the combined rules of all its rulesets. Rules: don't
