@@ -25,6 +25,9 @@ services:
     # (see CHANGELOG.md).
     image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     restart: unless-stopped
+    depends_on:
+      postgres-16-check:
+        condition: service_completed_successfully
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-helixsync}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -49,6 +52,34 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Runs before Postgres on every start. It stops the stack while a Postgres 16
+  # volume from before the move to 19 still has data that was not copied:
+  # starting anyway would show an empty HelixSync. The upgrade script writes
+  # the marker once the copy is checked. On a new install the old volume is
+  # empty and the check passes.
+  postgres-16-check:
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    restart: "no"
+    # The data folders are readable by the postgres user only.
+    user: postgres
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        if [ -f /old/PG_VERSION ] && [ ! -f /new/.moved-from-postgres-16 ]; then
+          echo "HelixSync: your data is still on Postgres 16 and HelixSync now runs on Postgres 19." >&2
+          echo "Run ./scripts/upgrade-postgres-16-to-19.sh once to move it (see CHANGELOG.md)." >&2
+          exit 1
+        fi
+    volumes:
+      - helixsync_postgres_data:/old:ro
+      - helixsync_pgdata:/new:ro
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
   server:
     image: ghcr.io/ghazialibi/helixsync-server:${HELIXSYNC_VERSION:?HELIXSYNC_VERSION must be set to a released version, e.g. 1.0.0}
@@ -154,6 +185,9 @@ services:
 
 volumes:
   helixsync_pgdata:
+  # Postgres 16 data from before the move to 19; only read by postgres-16-check
+  # and the upgrade script. Delete it once the move is done.
+  helixsync_postgres_data:
   helix-backup:
 
 networks:

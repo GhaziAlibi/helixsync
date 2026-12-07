@@ -36,15 +36,29 @@ dc config --images | grep -q '^postgres:19' \
 project=$(dc config | sed -n '1s/^name: *//p')
 [ -n "$project" ] || die "could not read the compose project name"
 old_volume="${project}_helixsync_postgres_data"
+new_volume="${project}_helixsync_pgdata"
 temp_container="${project}-pg16-upgrade"
+# Written into the new volume once the copy is checked; the compose file's
+# postgres-16-check service lets the stack start only when it is there.
+MARKER=.moved-from-postgres-16
 
-if ! docker volume inspect "$old_volume" >/dev/null 2>&1; then
-  say "No Postgres 16 volume ($old_volume): nothing to move."
+# Compose creates the old volume empty on a new install: nothing to move then.
+old_major=""
+if docker volume inspect "$old_volume" >/dev/null 2>&1; then
+  old_major=$(docker run --rm -v "$old_volume:/old:ro" --entrypoint sh "$OLD_IMAGE" \
+    -c 'cat /old/PG_VERSION 2>/dev/null || true')
+fi
+if [ -z "$old_major" ]; then
+  say "No Postgres 16 data ($old_volume): nothing to move."
   exit 0
 fi
+[ "$old_major" = 16 ] || die "$old_volume holds Postgres $old_major, expected 16"
 
-old_major=$(docker run --rm -v "$old_volume:/old:ro" --entrypoint cat "$OLD_IMAGE" /old/PG_VERSION 2>/dev/null || true)
-[ "$old_major" = 16 ] || die "$old_volume holds Postgres '${old_major:-unknown}', expected 16"
+if docker volume inspect "$new_volume" >/dev/null 2>&1 \
+  && docker run --rm -v "$new_volume:/new:ro" --entrypoint test "$OLD_IMAGE" -f "/new/$MARKER"; then
+  say "Already moved to Postgres 19: nothing to do."
+  exit 0
+fi
 
 cleanup() { docker rm -f "$temp_container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -53,7 +67,8 @@ say "Stopping HelixSync (volumes are kept)"
 dc down
 
 say "Starting Postgres 19"
-dc up -d --wait postgres
+# --no-deps: postgres-16-check would refuse to start Postgres before the move.
+dc up -d --wait --no-deps postgres
 new_container=$(dc ps -q postgres)
 network=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{"\n"}}{{end}}' "$new_container" | head -n 1)
 
@@ -109,6 +124,8 @@ if [ "$old_counts" != "$new_counts" ]; then
 fi
 echo "$new_counts" | sed 's/^/    /'
 
+dc exec -T postgres touch "/var/lib/postgresql/$MARKER"
+
 say "Stopping Postgres 16"
 cleanup
 
@@ -120,5 +137,8 @@ cat <<EOF
 The old Postgres 16 data is still in the volume $old_volume.
 Once HelixSync works, delete it with:
 
+    docker compose -f $COMPOSE_FILE rm -f postgres-16-check
     docker volume rm $old_volume
+
+(Compose then keeps an empty volume of that name; it is not used.)
 EOF

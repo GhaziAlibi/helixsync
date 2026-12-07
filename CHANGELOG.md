@@ -56,7 +56,11 @@ All notable changes to HelixSync are documented here. The format follows
   (`helixsync_postgres_data`) into Postgres 19, checks that every table has
   the same number of rows, and starts HelixSync again. The old volume is left
   as it was, so going back to the previous release still works; delete it once
-  you are happy (the script prints the command). A new install needs nothing.
+  you are happy (the script prints the commands). A new install needs nothing.
+  Until the data is moved, a new `postgres-16-check` service stops
+  `docker compose up` (`service "postgres-16-check" didn't complete
+  successfully`), and `docker compose logs postgres-16-check` says to run the
+  script, so a server is never started on an empty database by mistake.
 
 ## [1.1.0] - 2026-11-17
 
