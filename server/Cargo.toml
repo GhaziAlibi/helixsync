@@ -31,7 +31,7 @@ time = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 argon2 = "0.5"
-jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 rand = "0.10"
 sha2 = "0.11"
 hmac = "0.13"
@@ -42,7 +42,7 @@ base64 = "0.23"
 dashmap = "6"
 futures = "0.3"
 flate2 = "1.1.10"
-age = "0.12"
+age = "0.13"
 croner = "5"
 zstd = "0.14"
 

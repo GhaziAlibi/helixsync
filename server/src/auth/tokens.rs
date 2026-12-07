@@ -29,7 +29,7 @@ pub fn issue_device_access_token(
     let token = encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(signing_key),
+        &EncodingKey::from_secret(signing_key)?,
     )?;
     Ok(token)
 }
@@ -41,7 +41,7 @@ pub fn verify_device_access_token(
     // HS256 only; `exp` is validated by default.
     let validation = Validation::new(Algorithm::HS256);
     let data =
-        decode::<DeviceAccessClaims>(token, &DecodingKey::from_secret(signing_key), &validation)?;
+        decode::<DeviceAccessClaims>(token, &DecodingKey::from_secret(signing_key)?, &validation)?;
     if data.claims.typ != "device_access" {
         anyhow::bail!("invalid token type");
     }
