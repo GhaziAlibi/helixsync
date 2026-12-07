@@ -20,15 +20,19 @@
 services:
   postgres:
     # Pinned by digest (tag kept for readability); refresh with
-    # `docker buildx imagetools inspect postgres:16-alpine`.
-    image: postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    # `docker buildx imagetools inspect postgres:19-alpine`.
+    # Moving from Postgres 16: run scripts/upgrade-postgres-16-to-19.sh once
+    # (see CHANGELOG.md).
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-helixsync}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-helixsync}
     volumes:
-      - helixsync_postgres_data:/var/lib/postgresql/data
+      # Postgres 18+ images keep the cluster under /var/lib/postgresql/<major>/,
+      # so the volume is mounted one level up.
+      - helixsync_pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-helixsync} -d ${POSTGRES_DB:-helixsync}"]
       interval: 10s
@@ -149,7 +153,7 @@ services:
         max-file: "3"
 
 volumes:
-  helixsync_postgres_data:
+  helixsync_pgdata:
   helix-backup:
 
 networks:

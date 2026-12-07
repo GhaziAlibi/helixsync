@@ -22,17 +22,17 @@ Security problems go through [SECURITY.md](SECURITY.md), never a public issue.
 ## Development setup
 
 You need a recent stable Rust toolchain (with `rustfmt` and `clippy`),
-Node.js 22 and npm, and PostgreSQL 16. Docker is optional; it is only needed
+Node.js 22 and npm, and PostgreSQL 19. Docker is optional; it is only needed
 to try the images or the Compose stack.
 
 ### Server
 
-1. Start a PostgreSQL 16 you can create databases in. With Docker:
+1. Start a PostgreSQL 19 you can create databases in. With Docker:
 
    ```bash
    docker run -d --name helixsync-pg -p 5432:5432 \
      -e POSTGRES_USER=helix -e POSTGRES_PASSWORD=helix -e POSTGRES_DB=helixsync \
-     postgres:16-alpine
+     postgres:19-alpine
    ```
 
    With a system PostgreSQL, create a superuser (or a role with `CREATEDB`)

@@ -93,7 +93,7 @@ jobs:
     timeout-minutes: 45
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:19-alpine
         env:
           # A superuser, because `sqlx::test` creates a database per test.
           POSTGRES_USER: helix

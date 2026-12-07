@@ -39,6 +39,25 @@ All notable changes to HelixSync are documented here. The format follows
   in `GET /api/v1/version`. See `docs/protocol.md` §17, `docs/encryption.md` §6.5 and
   `PRIVACY.md`.
 
+### Changed
+
+- **Postgres 19 (upgrade step required).** Both Compose files and CI now run
+  Postgres 19 instead of 16, on a new volume, `helixsync_pgdata`, mounted at
+  `/var/lib/postgresql`. Postgres 19 cannot read the data files of 16, so an
+  existing server must move its data once. After `git pull`, instead of
+  `docker compose up -d`, run from the repository folder:
+
+  ```bash
+  ./scripts/upgrade-postgres-16-to-19.sh                 # docker-compose.prod.yml
+  ./scripts/upgrade-postgres-16-to-19.sh docker-compose.yml
+  ```
+
+  It stops the stack, copies the database from the old volume
+  (`helixsync_postgres_data`) into Postgres 19, checks that every table has
+  the same number of rows, and starts HelixSync again. The old volume is left
+  as it was, so going back to the previous release still works; delete it once
+  you are happy (the script prints the command). A new install needs nothing.
+
 ## [1.1.0] - 2026-11-17
 
 ### Added

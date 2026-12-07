@@ -15,7 +15,7 @@ that suits you:
 | [B. Docker Compose, build from source](#b-docker-compose-built-from-source) | Trying local changes, auditing what you run | Docker, a repo checkout |
 | [C. Portainer or another stack UI](#c-portainer-or-another-stack-ui) | Managing containers through a UI, no checkout on the host | Docker, Portainer |
 | [D. Behind a reverse proxy with HTTPS](#d-reverse-proxy-with-https) | Any use from another machine | A domain name, a TLS proxy |
-| [E. Without Docker](#e-without-docker) | Bare-metal or VM installs | Rust, Node.js, PostgreSQL 16 |
+| [E. Without Docker](#e-without-docker) | Bare-metal or VM installs | Rust, Node.js, PostgreSQL 19 |
 | [F. Local trial on `localhost`](#f-local-trial-on-localhost) | Looking around before committing | Docker |
 
 **HTTPS is required for anything but `localhost`.** The dashboard's session
@@ -138,7 +138,7 @@ real client IPs reach the rate limiter and when to narrow
 
 Run the server binary and PostgreSQL directly, and serve the dashboard's
 static files from a web server of your choice. You need a stable Rust
-toolchain with a C compiler, Node.js 22, and PostgreSQL 16.
+toolchain with a C compiler, Node.js 22, and PostgreSQL 19.
 
 ```bash
 git clone https://github.com/GhaziAlibi/helixsync.git
@@ -338,6 +338,11 @@ If you build from source, pull the repository and rebuild instead
 
 Read the [changelog](../CHANGELOG.md) first: a release can contain breaking
 changes, and its upgrade notes say what to do. Migrations run automatically.
+
+**Coming from Postgres 16** (releases before the switch to Postgres 19): after
+`git pull`, run `./scripts/upgrade-postgres-16-to-19.sh` once instead of
+`docker compose up -d`. It moves the data to Postgres 19 and starts HelixSync;
+see the changelog.
 
 **Backups.** The server can write a scheduled, encrypted dump of the whole
 database into the `helix-backup` volume. It is on by default and starts as
