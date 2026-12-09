@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@noble/ciphers": "^2.4.0",
-    "@noble/hashes": "^2.4.0",
+    "@noble/hashes": "^2.5.0",
     "i18next": "^27.2.10",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
