@@ -21,7 +21,7 @@
     "@types/chrome": "^0.3.10",
     "fake-indexeddb": "^6.2.9",
     "playwright-core": "^1.66.0",
-    "typescript": "^5.7.0",
+    "typescript": "^7.1.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
   }
