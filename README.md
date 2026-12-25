@@ -48,6 +48,28 @@ docker compose -f docker-compose.prod.yml up -d
 Then put HTTPS in front of it, register in the dashboard, install the
 extension and connect. Full steps: [Installation](docs/installation.md).
 
+## PostgreSQL versions
+
+HelixSync comes in two branches. The only difference is the PostgreSQL version:
+
+| Branch | PostgreSQL |
+|--------|------------|
+| [`main`](https://github.com/GhaziAlibi/helixsync/tree/main) (default) | 16, supported until November 9, 2028 |
+| [`postgres-19`](https://github.com/GhaziAlibi/helixsync/tree/postgres-19) | 19 |
+
+Both get the same features and security updates, and use the same HelixSync
+images. To use PostgreSQL 19, run `git switch postgres-19` before starting
+HelixSync.
+
+PostgreSQL 16 support ends on **November 9, 2028**. On that date, `main` will
+move to PostgreSQL 19, or to a newer version (such as 20 or 21) if one is ready
+by then.
+
+Already running on 16? Back up first. The `postgres-19` branch then moves your
+data to 19 on its first start and keeps the old copy. Don't switch back to
+`main` before that date: it would start from the old copy, without anything
+synced since the move.
+
 ## Documentation
 
 | Document | Contents |
