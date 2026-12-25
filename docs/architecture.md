@@ -43,7 +43,7 @@
 ```
 
 Browsers and the dashboard reach the server only through `web`'s nginx, which
-serves the dashboard and proxies `/api/*` to `server`. `server` and `postgres`
+serves the dashboard and proxies `/api/*` to `server`. `server` and `db`
 publish no ports to the host in the Compose stacks. See
 [`deployment.md`](deployment.md) for the topologies this supports.
 
@@ -141,6 +141,6 @@ the key hierarchy is in [`encryption.md`](encryption.md).
 
 ## Deployment Topology
 
-A single Docker Compose stack: `server` + `web` + `postgres`, with TLS handled
+A single Docker Compose stack: `server` + `web` + `db` (PostgreSQL), with TLS handled
 by a reverse proxy you run in front of `web`. The server and the dashboard can
 also be run without Docker. No third-party SaaS dependency of any kind.

@@ -1,13 +1,11 @@
 services:
-  postgres:
+  db:
     # Pinned by digest (tag kept for readability); refresh with
     # `docker buildx imagetools inspect postgres:19-alpine`.
-    # Moving from Postgres 16: run scripts/upgrade-postgres-16-to-19.sh once
-    # (see CHANGELOG.md).
     image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     restart: unless-stopped
     depends_on:
-      postgres-16-check:
+      postgres-upgrade:
         condition: service_completed_successfully
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-helixsync}
@@ -34,42 +32,187 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # Runs before Postgres on every start. It stops the stack while a Postgres 16
-  # volume from before the move to 19 still has data that was not copied:
-  # starting anyway would show an empty HelixSync. The upgrade script writes
-  # the marker once the copy is checked. On a new install the old volume is
-  # empty and the check passes.
-  postgres-16-check:
-    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+  # Moves data from Postgres 16 to 19 by itself, on the first start after the
+  # update. Together with postgres-upgrade it runs before the database on every
+  # start, and does nothing on a new install or once the data has moved.
+  # It must keep the name `postgres`: that was the Postgres 16 service, so
+  # Compose stops the old database before this reads its files.
+  postgres:
+    image: postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
     restart: "no"
-    # The data folders are readable by the postgres user only.
     user: postgres
-    entrypoint: ["sh", "-ec"]
+    entrypoint: ["bash", "-Eeo", "pipefail", "-c"]
     command:
       - |
-        if [ -f /old/PG_VERSION ] && [ ! -f /new/.moved-from-postgres-16 ]; then
-          echo "HelixSync: your data is still on Postgres 16 and HelixSync now runs on Postgres 19." >&2
-          echo "Run ./scripts/upgrade-postgres-16-to-19.sh once to move it (see CHANGELOG.md)." >&2
+        say() { echo "HelixSync upgrade: $$*"; }
+        old=/var/lib/postgresql/data
+        new=/var/lib/postgresql/19/docker
+        work=/var/lib/postgresql/from-16
+        state() { pg_controldata "$$old" | grep -E 'system identifier|Latest checkpoint location|Time of latest checkpoint:'; }
+
+        [ -s "$$old/PG_VERSION" ] || exit 0
+        if [ -s "$$new/PG_VERSION" ]; then
+          if [ "$$(state)" = "$$(cat "$$new/moved-from-16" 2>/dev/null)" ]; then exit 0; fi
+          say "ERROR: Postgres 16 was used again after its data was copied to Postgres 19, so the two" >&2
+          say "differ. Nothing was changed. See 'Postgres 19' in docs/troubleshooting.md." >&2
           exit 1
         fi
+
+        say "copying your data from Postgres 16 to 19. The Postgres 16 volume is kept."
+        cleanup() {
+          code=$$?
+          if [ "$$code" != 0 ]; then
+            pg_ctl -D "$$old" -m fast -w -t 3600 stop >/dev/null 2>&1 || true
+            rm -rf "$$work"
+            say "ERROR: could not read the Postgres 16 data (see above). It is still in its volume." >&2
+          fi
+        }
+        trap cleanup EXIT
+        rm -rf "$$work"
+        mkdir -m 700 "$$work"
+        # Socket only: nothing else can connect while the data is copied.
+        pg_ctl -D "$$old" -w -t 3600 -o "-c listen_addresses=" start
+        # After a crash, a stale status file makes pg_ctl return too early.
+        until pg_isready -q; do pg_ctl -D "$$old" status >/dev/null; sleep 1; done
+        export PGUSER="$$POSTGRES_USER" PGPASSWORD="$$POSTGRES_PASSWORD"
+        pg_dumpall --no-password | gzip -1 > "$$work/dump.sql.gz"
+
+        # A checksum of every row of every table, and every sequence. The next
+        # service runs this same script on the copy and compares.
+        cat > "$$work/sums.sh" <<'EOF'
+        set -eo pipefail
+        export PGOPTIONS="-c timezone=UTC -c datestyle=ISO -c intervalstyle=postgres -c bytea_output=hex -c extra_float_digits=1"
+        psql -XAtq -v ON_ERROR_STOP=1 -d postgres -c 'SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY datname COLLATE "C"' > /tmp/databases
+        while IFS= read -r db; do
+          echo "database $$db"
+          PGDATABASE="$$db" psql -XAtq -v ON_ERROR_STOP=1 <<'SQL'
+        SELECT format('SELECT %L, count(*), sum((''x'' || substr(md5(helixsync_row::text), 1, 16))::bit(64)::bigint::numeric) FROM %I.%I helixsync_row', schemaname || '.' || tablename, schemaname, tablename)
+        FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+        ORDER BY (schemaname || '.' || tablename) COLLATE "C" \gexec
+        SELECT schemaname, sequencename, last_value FROM pg_sequences
+        ORDER BY (schemaname || '.' || sequencename) COLLATE "C";
+        SQL
+        done < /tmp/databases
+        EOF
+        bash "$$work/sums.sh" > "$$work/sums"
+
+        pg_ctl -D "$$old" -m fast -w -t 3600 stop
+        state > "$$work/moved-from-16"
+        sync
+        touch "$$work/complete"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-helixsync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-helixsync}
     volumes:
-      - helixsync_postgres_data:/old:ro
-      - helixsync_pgdata:/new:ro
+      - helixsync_pgdata:/var/lib/postgresql
+      - helixsync_postgres_data:/var/lib/postgresql/data
     network_mode: none
     read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql:mode=1777
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Second half of the move: loads the copy into Postgres 19, compares every
+  # row with the original, and only then makes it the live database.
+  postgres-upgrade:
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_completed_successfully
+    user: postgres
+    entrypoint: ["bash", "-Eeo", "pipefail", "-c"]
+    command:
+      - |
+        say() { echo "HelixSync upgrade: $$*"; }
+        new=/var/lib/postgresql/19/docker
+        work=/var/lib/postgresql/from-16
+        export PGDATA=/var/lib/postgresql/19/upgrading
+        if [ -s "$$new/PG_VERSION" ]; then rm -rf "$$work" "$$PGDATA"; exit 0; fi
+        if [ ! -e "$$work/complete" ]; then
+          [ -s /old/PG_VERSION ] || exit 0
+          say "ERROR: there is Postgres 16 data but no finished copy of it. Start HelixSync again to retry." >&2
+          exit 1
+        fi
+
+        cleanup() {
+          code=$$?
+          if [ "$$code" != 0 ]; then
+            pg_ctl -D "$$PGDATA" -m immediate -w stop >/dev/null 2>&1 || true
+            rm -rf "$$work" "$$PGDATA"
+            say "ERROR: the copy to Postgres 19 failed (see above). Your data is still in the Postgres 16 volume." >&2
+          fi
+        }
+        trap cleanup EXIT
+        rm -rf "$$PGDATA"
+        # The image's own functions create the empty cluster, as on a new install.
+        source /usr/local/bin/docker-entrypoint.sh
+        docker_setup_env
+        docker_create_db_directories
+        docker_init_database_dir
+        pg_setup_hba_conf postgres
+        docker_temp_server_start postgres
+        export PGUSER="$$POSTGRES_USER" PGPASSWORD="$$POSTGRES_PASSWORD"
+
+        # initdb already made the main user; the dump sets its old password.
+        mine=$$(psql -XAtq -d postgres -c "SELECT 'CREATE ROLE ' || quote_ident(current_user) || ';'")
+        gunzip -c "$$work/dump.sql.gz" \
+          | mine="$$mine" awk '!done && $$0 == ENVIRON["mine"] { done = 1; next } { print }' \
+          | psql -Xq -v ON_ERROR_STOP=1 -d postgres >/dev/null
+        bash "$$work/sums.sh" > /tmp/sums
+        diff "$$work/sums" /tmp/sums >&2 || { say "the copy does not match the original" >&2; exit 1; }
+        vacuumdb --all --analyze-only --quiet
+        pg_ctl -D "$$PGDATA" -m fast -w -t 3600 stop
+
+        # One rename makes the finished copy the live database, so an interrupted
+        # upgrade is never mistaken for a complete one: it starts over instead.
+        cp "$$work/moved-from-16" "$$PGDATA/moved-from-16"
+        sync
+        if [ -d "$$new" ]; then rmdir "$$new"; fi
+        mv "$$PGDATA" "$$new"
+        sync
+        rm -rf "$$work"
+        say "done, every row checked. Starting HelixSync on Postgres 19."
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-helixsync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-helixsync}
+    volumes:
+      - helixsync_pgdata:/var/lib/postgresql
+      - helixsync_postgres_data:/old:ro
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql:mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   server:
     build: ./server
     restart: unless-stopped
     depends_on:
-      postgres:
+      db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-helixsync}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-helixsync}
+      DATABASE_URL: postgres://${POSTGRES_USER:-helixsync}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-helixsync}
       BIND_ADDR: 0.0.0.0:8080
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY}
       REQUIRE_ENCRYPTION: ${REQUIRE_ENCRYPTION:-true}
@@ -177,8 +320,8 @@ services:
 
 volumes:
   helixsync_pgdata:
-  # Postgres 16 data from before the move to 19; only read by postgres-16-check
-  # and the upgrade script. Delete it once the move is done.
+  # Postgres 16 data from before the move to 19. Kept as a fallback; nothing
+  # uses it after the move.
   helixsync_postgres_data:
   helix-backup:
 

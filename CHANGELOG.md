@@ -41,26 +41,19 @@ All notable changes to HelixSync are documented here. The format follows
 
 ### Changed
 
-- **Postgres 19 (upgrade step required).** Both Compose files and CI now run
-  Postgres 19 instead of 16, on a new volume, `helixsync_pgdata`, mounted at
-  `/var/lib/postgresql`. Postgres 19 cannot read the data files of 16, so an
-  existing server must move its data once. After `git pull`, instead of
-  `docker compose up -d`, run from the repository folder:
-
-  ```bash
-  ./scripts/upgrade-postgres-16-to-19.sh                 # docker-compose.prod.yml
-  ./scripts/upgrade-postgres-16-to-19.sh docker-compose.yml
-  ```
-
-  It stops the stack, copies the database from the old volume
-  (`helixsync_postgres_data`) into Postgres 19, checks that every table has
-  the same number of rows, and starts HelixSync again. The old volume is left
-  as it was, so going back to the previous release still works; delete it once
-  you are happy (the script prints the commands). A new install needs nothing.
-  Until the data is moved, a new `postgres-16-check` service stops
-  `docker compose up` (`service "postgres-16-check" didn't complete
-  successfully`), and `docker compose logs postgres-16-check` says to run the
-  script, so a server is never started on an empty database by mistake.
+- **Postgres 19.** Both Compose files and CI now run Postgres 19 instead of 16.
+  Update as usual: the first `docker compose up -d` with the new Compose file
+  moves your data by itself. HelixSync is offline while it copies, and the disk
+  needs free space for about two more copies of the database. Every row is
+  compared with the original before the new database is used. The Postgres 16
+  volume (`helixsync_postgres_data`) is kept, so going back to the previous
+  release still works, without anything synced since the move. If the move is
+  interrupted, run `docker compose up -d` again. See "Postgres 19" in
+  `docs/troubleshooting.md`.
+- The database service in the Compose files is now called `db` (it was
+  `postgres`). Your own commands or scripts need the new name, for example
+  `docker compose exec db psql -U helixsync helixsync`. Changes made by hand to
+  `postgresql.conf` or `pg_hba.conf` inside the old volume are not carried over.
 
 ## [1.1.0] - 2026-11-17
 

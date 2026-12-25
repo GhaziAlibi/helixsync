@@ -14,10 +14,11 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-This starts three services: `postgres`, `server` (Rust API, internal-only —
+This starts three services: `db` (PostgreSQL), `server` (Rust API, internal-only —
 see below), and `web` (the React dashboard, port 5173 by default). Database
 migrations run automatically on server startup (`sqlx::migrate!`, versioned
-under `server/migrations/`).
+under `server/migrations/`). Two more, `postgres` and `postgres-upgrade`, only move
+data from Postgres 16 to 19 and then exit; `Exited (0)` is normal for them.
 
 > **HTTPS is required for anything but localhost.** The dashboard's session
 > cookies are `Secure`, so a browser will not keep you signed in over plain
@@ -483,12 +484,12 @@ age -d helixsync-backup-20261113T030000Z.sql.zst.age | zstd -dc | psql -U helixs
 
 ### Plain `pg_dump`
 
-`pg_dump` against the `postgres` service still works and needs none of the
+`pg_dump` against the `db` service still works and needs none of the
 above:
 
 ```bash
-docker compose exec postgres pg_dump -U helixsync helixsync > backup.sql
-docker compose exec -T postgres psql -U helixsync helixsync < backup.sql   # restore
+docker compose exec db pg_dump -U helixsync helixsync > backup.sql
+docker compose exec -T db psql -U helixsync helixsync < backup.sql   # restore
 ```
 
 ### About encrypted data and account removal
@@ -535,7 +536,7 @@ sqlx migrate run --database-url "$DATABASE_URL"
 3. Put the backup file into the `helix-backup` volume and run
    `docker compose run --rm server restore-backup <file>` (see
    [Restoring](#restoring)). Restoring from a `pg_dump` file instead: load it
-   with `psql` into the `postgres` service.
+   with `psql` into the `db` service.
 4. `docker compose up -d server`. Migrations are idempotent
    (`sqlx::migrate!` tracks applied versions) and safe to re-run.
 5. Devices resume incremental sync from their last acknowledged cursor, or
@@ -599,7 +600,7 @@ If an account has to be removed without its holder (a departed user, abuse),
 delete its row; every other table cascades from it:
 
 ```bash
-docker compose exec postgres psql -U helixsync helixsync \
+docker compose exec db psql -U helixsync helixsync \
   -c "DELETE FROM users WHERE email = 'user@example.com';"
 ```
 
